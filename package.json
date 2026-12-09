@@ -1,0 +1,31 @@
+{
+  "name": "pinball-clone",
+  "version": "0.1.0",
+  "description": "Browser pinball game: Three.js + Rapier (2D physics)",
+  "scripts": {
+    "dev": "vite",
+    "build": "tsc --noEmit && vite build",
+    "preview": "vite preview",
+    "test": "vitest run"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/felixorwari/pinball-clone.git"
+  },
+  "bugs": {
+    "url": "https://github.com/felixorwari/pinball-clone/issues"
+  },
+  "homepage": "https://github.com/felixorwari/pinball-clone#readme",
+  "dependencies": {
+    "@dimforge/rapier2d-compat": "^0.21.0",
+    "three": "^0.187.0"
+  },
+  "devDependencies": {
+    "@types/three": "^0.187.0",
+    "typescript": "^7.0.2",
+    "vite": "^8.4.2",
+    "vitest": "^5.1.2"
+  },
+  "private": true,
+  "type": "module"
+}
