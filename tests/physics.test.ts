@@ -51,12 +51,25 @@ describe('physics', () => {
     expect(drained).toBe(true);
   });
 
+  it('a plunged ball never gets stuck among the bumpers', () => {
+    for (let power = 190; power <= LAUNCH_MAX; power += 5) {
+      p.resetBall();
+      p.launch(power);
+      let settled = false;
+      for (let i = 0; i < seconds(45) && !settled; i++) {
+        const r = p.step(false, false);
+        settled = r.drained || (i > seconds(3) && p.ballInLane());
+      }
+      expect(settled, `launch power ${power}`).toBe(true);
+    }
+  });
+
   it('a ball hitting a bumper triggers a hit event', () => {
     p.resetBall();
-    p.ball.setTranslation({ x: 0, y: 18 }, true);
-    p.ball.setLinvel({ x: 0, y: 60 }, true);
+    p.ball.setTranslation({ x: 0, y: 30 }, true);
+    p.ball.setLinvel({ x: 0, y: 80 }, true);
     let hit = false;
-    for (let i = 0; i < seconds(1) && !hit; i++) hit = p.step(false, false).bumperHits.length > 0;
+    for (let i = 0; i < seconds(0.2) && !hit; i++) hit = p.step(false, false).bumperHits.includes(2);
     expect(hit).toBe(true);
   });
 });

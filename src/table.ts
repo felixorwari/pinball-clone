@@ -36,9 +36,11 @@ export const WALLS: Wall[] = [
 ];
 
 export const BUMPERS: BumperDef[] = [
-  { x: -9, y: 22, r: 3.4, points: 100 },
-  { x: 9, y: 22, r: 3.4, points: 100 },
-  { x: 0, y: 10, r: 3.4, points: 100 },
+  { x: -6.5, y: 42, r: 2.8, points: 100 },
+  { x: 6.5, y: 42, r: 2.8, points: 100 },
+  { x: 0, y: 36, r: 2.8, points: 100 },
+  { x: -8.5, y: 32, r: 2.8, points: 100 },
+  { x: 8.5, y: 32, r: 2.8, points: 100 },
 ];
 
 const flipperBase = { py: -44, length: 10, thickness: 2.2, rest: -0.52, active: 0.52 };

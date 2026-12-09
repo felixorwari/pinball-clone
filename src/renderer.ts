@@ -3,28 +3,16 @@ import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { BALL_RADIUS, TABLE, WALL_H, WALL_T } from './config';
 import type { Physics } from './physics';
+import { createBumperMesh } from './bumper-mesh';
+import { PostFx } from './postfx';
+import { QualityController, bloomEnabled, pixelRatioFor, type QualityLevel } from './quality';
+import { safeAspect } from './viewport';
+import { createPlayfieldTexture, createSpaceBackdrop } from './table-art';
 import { BUMPERS, FLIPPERS, WALLS } from './table';
 
 // Physics (x, y) -> Three (x, height, -y). A physics angle t maps to rotation.y = t.
 const CAMERA_ELEVATION = (62 * Math.PI) / 180;
 const CAMERA_TARGET = new THREE.Vector3(0, 0, -4);
-
-function playfieldTexture(): THREE.CanvasTexture {
-  const w = 512, h = 1024;
-  const c = document.createElement('canvas');
-  c.width = w; c.height = h;
-  const g = c.getContext('2d')!;
-  const grad = g.createLinearGradient(0, 0, 0, h);
-  grad.addColorStop(0, '#1b1458'); grad.addColorStop(0.55, '#14103f'); grad.addColorStop(1, '#0a0824');
-  g.fillStyle = grad; g.fillRect(0, 0, w, h);
-  g.strokeStyle = 'rgba(140,120,255,0.18)'; g.lineWidth = 2;
-  for (let i = 1; i < 6; i++) { g.beginPath(); g.arc(w / 2, h * 0.3, i * 46, 0, Math.PI * 2); g.stroke(); }
-  g.fillStyle = 'rgba(0,0,0,0.35)'; g.fillRect(w * 0.8, h * 0.0, w * 0.2, h); // shooter lane
-  const tex = new THREE.CanvasTexture(c);
-  tex.colorSpace = THREE.SRGBColorSpace;
-  tex.anisotropy = 4;
-  return tex;
-}
 
 export class Renderer {
   private readonly gl: THREE.WebGLRenderer;
@@ -35,18 +23,20 @@ export class Renderer {
   private readonly flipperMeshes: THREE.Object3D[] = [];
   private readonly bumperMats: THREE.MeshStandardMaterial[] = [];
   private readonly flash: number[] = BUMPERS.map(() => 0);
+  private readonly quality = new QualityController();
+  private fx!: PostFx;
 
   constructor(private readonly host: HTMLElement, private readonly physics: Physics) {
     this.gl = new THREE.WebGLRenderer({ antialias: true, powerPreference: 'high-performance' });
-    this.gl.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+    this.gl.setPixelRatio(pixelRatioFor(this.quality.level, window.devicePixelRatio));
     this.gl.toneMapping = THREE.ACESFilmicToneMapping;
     host.appendChild(this.gl.domElement);
 
     const pmrem = new THREE.PMREMGenerator(this.gl);
     this.scene.environment = pmrem.fromScene(new RoomEnvironment(), 0.04).texture;
-    this.scene.background = new THREE.Color(0x07070f);
+    this.scene.background = createSpaceBackdrop();
 
-    this.scene.add(new THREE.HemisphereLight(0xaab4ff, 0x221a44, 0.7));
+    this.scene.add(new THREE.HemisphereLight(0xaab4ff, 0x221a44, 0.5));
     const sun = new THREE.DirectionalLight(0xffffff, 1.6);
     sun.position.set(-30, 80, 40);
     this.scene.add(sun);
@@ -54,7 +44,7 @@ export class Renderer {
     // Playfield
     const field = new THREE.Mesh(
       new THREE.PlaneGeometry(TABLE.halfW * 2, TABLE.halfH * 2 + 2).rotateX(-Math.PI / 2),
-      new THREE.MeshStandardMaterial({ map: playfieldTexture(), roughness: 0.55, metalness: 0.05 }),
+      new THREE.MeshPhysicalMaterial({ map: createPlayfieldTexture(), alphaTest: 0.5, roughness: 0.6, clearcoat: 0.6, clearcoatRoughness: 0.15, envMapIntensity: 0.25 }),
     );
     this.scene.add(field);
 
@@ -68,21 +58,24 @@ export class Renderer {
     });
     this.scene.add(new THREE.Mesh(
       mergeGeometries(wallGeoms),
-      new THREE.MeshStandardMaterial({ color: 0xc9cfe8, metalness: 0.9, roughness: 0.25 }),
+      new THREE.MeshStandardMaterial({ color: 0x8890bb, metalness: 0.9, roughness: 0.3, envMapIntensity: 0.7 }),
+    ));
+
+    // Cabinet rails along both long sides, merged into one draw call
+    const railLen = TABLE.halfH + (TABLE.halfH - TABLE.halfW) + 4; // from the drain up to where the arc begins
+    const railX = TABLE.halfW + WALL_T / 2 + 1.8;
+    const railZ = (TABLE.halfH + 2 - (TABLE.halfH - TABLE.halfW)) / 2;
+    const rails = [-railX, railX].map((x) => new THREE.BoxGeometry(3, 4, railLen).translate(x, 2, railZ));
+    this.scene.add(new THREE.Mesh(
+      mergeGeometries(rails),
+      new THREE.MeshStandardMaterial({ color: 0x555a85, metalness: 0.9, roughness: 0.35, envMapIntensity: 0.6 }),
     ));
 
     // Bumpers
     for (const b of BUMPERS) {
-      const mat = new THREE.MeshStandardMaterial({ color: 0xff4d6d, emissive: 0xff2244, emissiveIntensity: 0.4, roughness: 0.4 });
-      this.bumperMats.push(mat);
-      const m = new THREE.Mesh(new THREE.CylinderGeometry(b.r, b.r, 2.6, 32), mat);
-      m.position.set(b.x, 1.3, -b.y);
-      const cap = new THREE.Mesh(
-        new THREE.CylinderGeometry(b.r * 0.6, b.r * 0.6, 0.4, 32),
-        new THREE.MeshStandardMaterial({ color: 0xffe3ea, metalness: 0.6, roughness: 0.2 }),
-      );
-      cap.position.set(b.x, 2.8, -b.y);
-      this.scene.add(m, cap);
+      const { group, flashMaterial } = createBumperMesh(b);
+      this.bumperMats.push(flashMaterial);
+      this.scene.add(group);
     }
 
     // Flippers
@@ -90,7 +83,7 @@ export class Renderer {
       const r = def.thickness / 2;
       const geo = new THREE.CapsuleGeometry(r, def.length - def.thickness, 6, 16).rotateZ(Math.PI / 2);
       geo.translate((def.dir * def.length) / 2, 0, 0);
-      const mesh = new THREE.Mesh(geo, new THREE.MeshStandardMaterial({ color: 0xffd25c, metalness: 0.5, roughness: 0.3 }));
+      const mesh = new THREE.Mesh(geo, new THREE.MeshStandardMaterial({ color: 0xd9a93f, metalness: 0.5, roughness: 0.4, envMapIntensity: 0.4 }));
       const pivot = new THREE.Group();
       pivot.position.set(def.px, r + 0.2, -def.py);
       pivot.add(mesh);
@@ -111,6 +104,7 @@ export class Renderer {
     this.shadow.position.y = 0.02;
     this.scene.add(this.shadow);
 
+    this.fx = new PostFx(this.gl, this.scene, this.camera);
     window.addEventListener('resize', () => this.resize());
     this.resize();
   }
@@ -132,14 +126,32 @@ export class Renderer {
       this.flash[i] = Math.max(0, this.flash[i] - dt * 5);
       this.bumperMats[i].emissiveIntensity = 0.4 + this.flash[i] * 3;
     }
-    this.gl.render(this.scene, this.camera);
+    if (this.quality.update(dt * 1000)) this.applyQuality();
+    this.fx.render();
+  }
+
+  /** Manual quality toggle (Q key): high -> medium -> low -> high. */
+  cycleQuality(): QualityLevel {
+    const level = this.quality.cycle();
+    this.applyQuality();
+    return level;
+  }
+
+  private applyQuality(): void {
+    const level = this.quality.level;
+    this.gl.setPixelRatio(pixelRatioFor(level, window.devicePixelRatio));
+    this.fx.setBloomEnabled(bloomEnabled(level));
+    this.resize();
   }
 
   private resize(): void {
     const w = this.host.clientWidth || window.innerWidth;
     const h = this.host.clientHeight || window.innerHeight;
-    this.gl.setSize(w, h, false);
-    this.camera.aspect = w / h;
+    if (w > 0 && h > 0) {
+      this.gl.setSize(w, h, false);
+      this.fx.setSize(w, h, this.gl.getPixelRatio());
+    }
+    this.camera.aspect = safeAspect(w, h);
     this.camera.updateProjectionMatrix();
     this.fitCamera();
   }

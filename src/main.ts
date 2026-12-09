@@ -12,6 +12,18 @@ async function main(): Promise<void> {
   const input = new Input(host, () => sound.unlock());
   const game = new Game(physics, renderer, input, sound);
 
+  const toast = document.getElementById('quality');
+  let toastTimer = 0;
+  window.addEventListener('keydown', (e) => {
+    if (e.code !== 'KeyQ' || e.repeat) return;
+    const level = renderer.cycleQuality();
+    if (!toast) return;
+    toast.textContent = `QUALITY: ${level.toUpperCase()}`;
+    toast.style.opacity = '1';
+    window.clearTimeout(toastTimer);
+    toastTimer = window.setTimeout(() => { toast.style.opacity = '0'; }, 1500);
+  });
+
   let last = performance.now();
   const loop = (now: number) => {
     game.frame((now - last) / 1000);
